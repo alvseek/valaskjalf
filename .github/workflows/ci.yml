@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  # Munnin owns the schema. Its migration files come from this commit.
+  MUNNIN_COMMIT: 89ca2beaaf05dec14362864e6b218da7a76deead
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: valaskjalf
+          POSTGRES_PASSWORD: valaskjalf
+          # The memory tests drop this database's schema, and refuse any other name prefix.
+          POSTGRES_DB: pagination_qa_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U valaskjalf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WORKSPACE_TEST_POSTGRES_DSN: postgresql://valaskjalf:valaskjalf@127.0.0.1:5432/pagination_qa_ci
+      MEMORY_TEST_POSTGRES_DSN: postgresql://valaskjalf:valaskjalf@127.0.0.1:5432/pagination_qa_ci
+      MUNNIN_MIGRATIONS: ${{ github.workspace }}/munnin/src/munnin/data_entities
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: alvseek/agent-memory-server
+          ref: ${{ env.MUNNIN_COMMIT }}
+          path: munnin
+      # setup-uv publishes no floating major tag past v7, so pin the exact release.
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          uv venv
+          uv pip install -e ".[postgres,test]" -e "packages/memory[postgres,test]" ruff
+      - name: Lint
+        run: |
+          uv run --no-project ruff check src tests
+          cd packages/memory && uv run --no-project ruff check
+      - name: Workspace Access tests
+        run: uv run --no-project pytest -v --junitxml=workspace.xml
+      - name: Memory tests
+        run: uv run --no-project --directory packages/memory pytest -v --junitxml=memory.xml
+      - name: Nothing was skipped
+        run: |
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          for path in ("workspace.xml", "packages/memory/memory.xml"):
+              cases = list(ET.parse(path).iter("testcase"))
+              skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+              postgres = [c for c in cases if "postgres" in c.get("name")]
+              print(f"{path}: {len(cases)} tests, {len(postgres)} on PostgreSQL by name, {len(skipped)} skipped")
+              if skipped or not postgres:
+                  sys.exit(f"{path}: skipped {skipped}")
+          PY
+      - name: Wheels install without a PostgreSQL driver
+        run: |
+          uv build --wheel --out-dir dist .
+          uv build --wheel --out-dir dist packages/memory
+          uv venv clean
+          uv pip install --python clean dist/*.whl
+          clean/bin/python - <<'PY'
+          import importlib.util
+          import valaskjalf_memory.episode_page, valaskjalf_memory.opening, valaskjalf_memory.sqlite_memory
+          assert importlib.util.find_spec("psycopg") is None
+          PY

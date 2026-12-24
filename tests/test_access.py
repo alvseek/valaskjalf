@@ -15,7 +15,6 @@ from valaskjalf_workspace_access import (
     WorkspaceAccessDenied,
 )
 
-
 # Minimal contract fixture. For migration-backed coverage set MUNNIN_MIGRATIONS.
 SCHEMA = """
 CREATE TABLE account (
@@ -175,7 +174,8 @@ def test_workspace_selection_revocation_and_recovery(store):
                  "VALUES (?, ?, ?)", (bob, alice, "now"))
     write(store, "UPDATE account SET active_user_id = ? WHERE user_id = ?", (bob, alice))
     selected = store.resolve_workspace(alice)
-    assert (selected.home_user_id, selected.workspace_user_id, selected.source) == (alice, bob, "grant")
+    assert (selected.home_user_id, selected.workspace_user_id, selected.source) == (
+        alice, bob, "grant")
     write(store, "UPDATE tenant_access SET revoked_date = ? WHERE tenant_user_id = ? "
                  "AND member_user_id = ?", ("now", bob, alice))
     with pytest.raises(WorkspaceAccessDenied) as exc:
