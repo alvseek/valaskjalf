@@ -1,8 +1,8 @@
 """The episodic page engine: contract vectors plus the traversal the contract promises.
 
-The vectors are a shared artifact (`tests/conformance/episode_page_vectors.json`) that Hermod's
-independent helper runs verbatim, so a drift between the two servers is loud. Its checksum is
-pinned here; changing a vector therefore has to be a deliberate edit in both repositories.
+Munnin and Hermod run the same vectors (`tests/conformance/episode_page_vectors.json`) through
+their own faces. The checksum is pinned in all three places, so a changed vector has to be a
+deliberate edit.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pytest
 from valaskjalf_memory.episode_page import count_groups, page_body
 
 #: sha256 of the shared artifact. If this fails, the vectors changed — either re-record it
-#: here and in Hermod's copy, or restore the file.
+#: in all three repositories, or restore the file.
 VECTORS_SHA256 = "cbaeac95ad6bc0de9dd48a7519a52e6ed802313b96be68269b622a6d5b588a4a"
 VECTORS_PATH = pathlib.Path(__file__).resolve().parent / "conformance" / (
     "episode_page_vectors.json"

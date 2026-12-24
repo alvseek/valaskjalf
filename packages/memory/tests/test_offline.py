@@ -54,3 +54,14 @@ def test_a_view_without_prepare_never_creates_tables(tmp_path):
         SqliteMemoryView(path, user_id="alvi").list_agents()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT name FROM sqlite_master").fetchall() == []
+
+
+def test_reading_a_file_does_not_change_its_journal_mode(file):
+    with closing(sqlite3.connect(file.target)) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+    file.memory("alvi").export_rows(("uuid",))
+    with closing(sqlite3.connect(file.target)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    file.memory("alvi", prepare=lambda conn: None).list_agents()
+    with closing(sqlite3.connect(file.target)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)

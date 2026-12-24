@@ -68,3 +68,17 @@ def test_prepare_runs_once_per_workspace_and_again_after_a_failure(store):
     for _ in range(3):
         assert len(storage.for_caller("alvi").list_agents()) == 2
     assert len(calls) == 2
+
+
+def test_a_second_thread_finishing_first_does_not_break_the_first_connection(store):
+    """Requests share a view, so another thread may clear ``prepare`` at any moment."""
+    ran = []
+    view = store.memory()
+    answers = iter([ran.append, None])
+
+    class Raced(type(view)):
+        _prepare = property(lambda self: next(answers), lambda self, value: None)
+
+    view.__class__ = Raced
+    assert len(view.list_agents()) == 2
+    assert len(ran) == 1

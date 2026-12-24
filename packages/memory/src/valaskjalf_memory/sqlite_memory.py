@@ -91,14 +91,17 @@ class SqliteMemoryView:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self._db_path)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         # Per-connection, and SQLite defaults it OFF — without this the memory_record →
         # agent foreign key is declared but never enforced, so every insert succeeds and
         # the constraint fails silently. Connection-per-operation means it must be set here.
         conn.execute("PRAGMA foreign_keys = ON")
         try:
-            if self._prepare is not None:
-                self._prepare(conn)
+            # Read once: requests share this view, and another thread may clear it meanwhile.
+            prepare = self._prepare
+            if prepare is not None:
+                # Kept in the file, so the schema's owner sets it once and a reader never does.
+                conn.execute("PRAGMA journal_mode=WAL")
+                prepare(conn)
                 self._prepare = None
             yield conn
             conn.commit()

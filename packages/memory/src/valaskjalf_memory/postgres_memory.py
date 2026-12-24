@@ -65,8 +65,10 @@ class PostgresMemoryView:
     def _conn(self) -> Iterator[psycopg.Connection]:
         conn = psycopg.connect(self._dsn, row_factory=dict_row)
         try:
-            if self._prepare is not None:
-                self._prepare(conn)
+            # Read once: requests share this view, and another thread may clear it meanwhile.
+            prepare = self._prepare
+            if prepare is not None:
+                prepare(conn)
                 self._prepare = None
             yield conn
             conn.commit()
