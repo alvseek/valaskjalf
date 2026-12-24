@@ -24,9 +24,9 @@ from valaskjalf_memory.entities import (
 from valaskjalf_memory.episode_entry import prepend_entry
 from valaskjalf_memory.errors import MissingAgent, RecordIdUnavailable
 from valaskjalf_memory.references import (
-    AmbiguousRecordReference,
     RecordCandidate,
     normalize_prefix,
+    only_match,
     uuid_candidate,
 )
 from valaskjalf_memory.revisions import check_revision
@@ -41,6 +41,7 @@ from valaskjalf_memory.rows import (
     apply_edit,
     metadata_assignment,
     now,
+    row_candidate,
     row_from,
     row_to_agent,
     row_to_hit,
@@ -720,13 +721,11 @@ class SqliteMemoryView:
             ).fetchone()
             if row:
                 if include_deleted or row["deleted_date"] is None:
-                    exact.append(RecordCandidate(table, row["uuid"], row["title"]))
+                    exact.append(row_candidate(table, row))
                 else:
                     deleted_exact = True
-        if len(exact) > 1:
-            raise AmbiguousRecordReference(uuid, exact)
-        if exact:
-            return exact[0].table, exact[0].uuid
+        if found := only_match(uuid, exact):
+            return found.table, found.uuid
         if deleted_exact:
             return None
         prefix = normalize_prefix(uuid)
@@ -734,17 +733,16 @@ class SqliteMemoryView:
         candidates: list[RecordCandidate] = []
         for table in TABLES:
             rows = conn.execute(
-                f"SELECT uuid, title FROM {table} WHERE user_id=? "
+                f"SELECT uuid, title, deleted_date FROM {table} WHERE user_id=? "
                 f"AND lower(replace(uuid, '-', '')) LIKE ?{tail}",
                 (self._user_id, prefix + "%"),
             ).fetchall()
             candidates.extend(
                 candidate for row in rows
-                if uuid_candidate(candidate := RecordCandidate(table, row["uuid"], row["title"]))
+                if uuid_candidate(candidate := row_candidate(table, row))
             )
-        if len(candidates) > 1:
-            raise AmbiguousRecordReference(uuid, candidates)
-        return (candidates[0].table, candidates[0].uuid) if candidates else None
+        found = only_match(uuid, candidates)
+        return (found.table, found.uuid) if found else None
 
     # --- the agent entity ---
 

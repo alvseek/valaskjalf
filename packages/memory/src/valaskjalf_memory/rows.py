@@ -18,6 +18,7 @@ from valaskjalf_memory.entities import (
     SearchHit,
     SharedRecord,
 )
+from valaskjalf_memory.references import RecordCandidate
 
 #: A ``dict_row`` or a ``sqlite3.Row``: both answer ``row["name"]`` and ``row.keys()``.
 Row = Mapping[str, Any]
@@ -121,6 +122,10 @@ def apply_edit(
         if replace_all
         else content.replace(old_string, new_string, 1)
     )
+
+
+def row_candidate(table: str, row: Row) -> RecordCandidate:
+    return RecordCandidate(table, row["uuid"], row["title"], row["deleted_date"] is not None)
 
 
 def row_from(table: str, row: Row) -> SharedRecord:

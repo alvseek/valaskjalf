@@ -13,12 +13,20 @@ import psycopg
 from valaskjalf_memory.entities import MemoryRecord, SharedRecord
 from valaskjalf_memory.errors import MissingAgent, RecordIdUnavailable
 from valaskjalf_memory.references import (
-    AmbiguousRecordReference,
     RecordCandidate,
     normalize_prefix,
+    only_match,
     uuid_candidate,
 )
-from valaskjalf_memory.rows import COL, SHARED_COL, SHARED_TYPE_LABEL, TABLES, Row, now
+from valaskjalf_memory.rows import (
+    COL,
+    SHARED_COL,
+    SHARED_TYPE_LABEL,
+    TABLES,
+    Row,
+    now,
+    row_candidate,
+)
 
 AGENT_TABLE = "memory_record"
 SHARED_TABLE = "shared_record"
@@ -133,13 +141,11 @@ def locate(
         row = cur.fetchone()
         if row:
             if include_deleted or row["deleted_date"] is None:
-                exact.append(RecordCandidate(table, row["uuid"], row["title"]))
+                exact.append(row_candidate(table, row))
             else:
                 deleted_exact = True
-    if len(exact) > 1:
-        raise AmbiguousRecordReference(uuid, exact)
-    if exact:
-        return exact[0].table, exact[0].uuid
+    if found := only_match(uuid, exact):
+        return found.table, found.uuid
     if deleted_exact:
         return None
     prefix = normalize_prefix(uuid)
@@ -147,14 +153,13 @@ def locate(
     candidates: list[RecordCandidate] = []
     for table in TABLES:
         cur.execute(
-            f"SELECT uuid, title FROM {table} WHERE user_id=%s "
+            f"SELECT uuid, title, deleted_date FROM {table} WHERE user_id=%s "
             f"AND lower(replace(uuid, '-', '')) LIKE %s{tail}",
             (user_id, prefix + "%"),
         )
         candidates.extend(
             candidate for row in cur.fetchall()
-            if uuid_candidate(candidate := RecordCandidate(table, row["uuid"], row["title"]))
+            if uuid_candidate(candidate := row_candidate(table, row))
         )
-    if len(candidates) > 1:
-        raise AmbiguousRecordReference(uuid, candidates)
-    return (candidates[0].table, candidates[0].uuid) if candidates else None
+    found = only_match(uuid, candidates)
+    return (found.table, found.uuid) if found else None

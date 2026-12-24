@@ -26,6 +26,7 @@ class RecordCandidate:
     table: str
     uuid: str
     title: str | None
+    deleted: bool = False
 
 
 def uuid_candidate(candidate: RecordCandidate) -> bool:
@@ -48,3 +49,21 @@ class AmbiguousRecordReference(Exception):
             "message": str(self),
             "candidates": [{"uuid": row.uuid, "title": row.title} for row in self.candidates],
         }
+
+
+def only_match(reference: str, candidates: list[RecordCandidate]) -> RecordCandidate | None:
+    """The one record a reference means, or ``None``. Raises when it could mean several.
+
+    Moving a note leaves a deleted copy with the same ID in the other table. That copy never
+    competes with the live record, and two deleted copies of one ID count as one record.
+    """
+    chosen: dict[str, RecordCandidate] = {}
+    for candidate in sorted(candidates, key=lambda row: row.deleted):
+        first = chosen.get(candidate.uuid)
+        if first is None:
+            chosen[candidate.uuid] = candidate
+        elif not candidate.deleted:
+            raise AmbiguousRecordReference(reference, candidates)
+    if len(chosen) > 1:
+        raise AmbiguousRecordReference(reference, list(chosen.values()))
+    return next(iter(chosen.values()), None)

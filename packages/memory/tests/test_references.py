@@ -156,3 +156,36 @@ def test_exact_deleted_legacy_id_is_not_reinterpreted_as_a_prefix(memory_repo):
     memory_repo.soft_delete("abcdef")
     assert memory_repo.get("abcdef") is None
     assert memory_repo.get("abcdef01").uuid == A
+
+
+def _copy(store, live, deleted):
+    """One ID in both tables, the way a moved note leaves it."""
+    view = store.memory()
+    for shared, when in ((live == "shared", None), (deleted == "shared", "2026-01-01")):
+        record = dict(uuid=A, user_id="", record_type=RecordType.knowledge, project="p",
+                      title="note", full_content="original", deleted_date=when)
+        if shared:
+            view.insert_shared(SharedRecord(**record))
+        else:
+            view.insert(MemoryRecord(agent_id="meta", **record))
+    return view
+
+
+@pytest.mark.parametrize("reference", [A, "abcdef01"])
+@pytest.mark.parametrize("live, deleted", [("shared", "agent"), ("agent", "shared")])
+def test_a_moved_note_is_archived_and_deleted_in_its_live_layer(store, live, deleted, reference):
+    view = _copy(store, live, deleted)
+    table = {"shared": "shared_record", "agent": "memory_record"}
+
+    def state(layer):
+        return store.run(f"SELECT archived_date, deleted_date FROM {table[layer]} WHERE uuid=?",
+                         (A,))[0]
+
+    assert view.archive(reference) == A
+    assert state(live)[0] is not None and state(live)[1] is None
+    assert view.unarchive(reference) == A
+    assert view.soft_delete(reference) == A
+    assert state(live)[1] is not None
+    assert view.get(A) is None
+    assert view.soft_delete(reference) == A  # a retry is still safe
+    assert state(deleted) == (None, "2026-01-01")
