@@ -5,8 +5,8 @@ from .access import (
     HomeAccountNotFound,
     PostgresWorkspaceAccess,
     SqliteWorkspaceAccess,
-    WorkspaceAccessDenied,
     WorkspaceAccess,
+    WorkspaceAccessDenied,
     WorkspaceResolution,
 )
 

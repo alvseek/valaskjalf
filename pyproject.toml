@@ -19,3 +19,9 @@ packages = ["src/valaskjalf_workspace_access"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
