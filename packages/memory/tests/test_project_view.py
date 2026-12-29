@@ -51,9 +51,8 @@ def test_munnin_reads_a_project_note_by_id_but_never_lists_or_finds_it(pg_store)
         created = note(view, private=private, full_content="zebra")
         assert memory.get(created.uuid).full_content == "zebra"
     assert memory.query() == [] and memory.query_shared() == []
-    assert memory.search("zebra") == [] and memory.search_shared("zebra") == []
-    assert memory.search_with_snippet("zebra") == []
-    assert memory.search_shared_with_snippet("zebra") == []
+    assert memory.find("zebra").total == 0
+    assert memory.grep("zebra").total == 0
 
 
 def test_an_unknown_owner_is_refused(pg_store):

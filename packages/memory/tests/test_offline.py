@@ -32,7 +32,7 @@ def test_purge_clears_one_workspace_and_its_search_index(file):
     fill(bob, "b")
     assert alvi.purge() == 7  # four agent records, one shared record, two agents
     assert alvi.query(include_archived=True) == [] and alvi.list_agents() == []
-    assert alvi.search("walrus") == [] and alvi.search_shared("walrus") == []
+    assert alvi.find("walrus").total == 0
     assert len(bob.query(include_archived=True)) == 3 and len(bob.list_agents()) == 2
     alvi.upsert_agent(Agent(user_id="", agent_id="meta"))  # the account row is still there
     assert alvi.purge() == 1

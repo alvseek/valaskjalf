@@ -184,3 +184,32 @@ class SearchHit:
     created_date: str | None = None
     modified_date: str | None = None
     archived_date: str | None = None
+
+
+@dataclass(kw_only=True)
+class GrepHit:
+    """One record a regular expression matched: its metadata and the line that matched.
+
+    ``matched_in`` names the field the line comes from: ``text``, ``title``, ``summary`` or
+    ``tags`` (one tag is one line). The text is checked first, because only a line of the
+    text can say where in a long record the match is. A line longer than 300 characters is
+    cut around the match, with ``…`` on each cut side. ``entry`` and ``cursor`` are set for an
+    episode whose matching line sits under a dated heading: the heading as written, and its
+    timestamp, which the episode page read accepts as a cursor. Like ``SearchHit``, this is
+    never the whole body.
+    """
+
+    uuid: str
+    record_type: RecordType
+    matched_in: str
+    line: str
+    agent_id: str | None = None
+    project: str | None = None
+    title: str | None = None
+    content_summary: str | None = None
+    tags: list[str] = field(default_factory=list)
+    created_date: str | None = None
+    modified_date: str | None = None
+    archived_date: str | None = None
+    entry: str | None = None
+    cursor: str | None = None

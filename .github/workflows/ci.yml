@@ -6,7 +6,7 @@ on:
 
 env:
   # Munnin owns the schema. Its migration files come from this commit.
-  MUNNIN_COMMIT: 2edc20b2a2edb26a7e80d771905ad63b992c6712
+  MUNNIN_COMMIT: 9b81bec35b6eee0eeda4ddfbfeea4346f70acc96
 
 jobs:
   test:

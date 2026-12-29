@@ -1,4 +1,5 @@
-"""The project view over PostgreSQL: a project's notes, its map, and the coding awakening's reads.
+"""The project view over PostgreSQL: a project's notes, its map, search over the notes, and the
+coding awakening's reads.
 
 A project note is a ``knowledge`` record that carries a ``project``. A shared note is a row in
 the shared table and a private one a row in the agent table, so moving a note between layers
@@ -18,9 +19,25 @@ import psycopg
 from psycopg.rows import dict_row
 
 from valaskjalf_memory import postgres_records as records
-from valaskjalf_memory.entities import EpisodeMetadata, MemoryRecord, RecordType, SharedRecord
+from valaskjalf_memory import search
+from valaskjalf_memory.entities import (
+    EpisodeMetadata,
+    GrepHit,
+    MemoryRecord,
+    RecordType,
+    SearchHit,
+    SharedRecord,
+)
 from valaskjalf_memory.postgres_records import AGENT_TABLE, SHARED_TABLE
 from valaskjalf_memory.rows import TABLES, Row, now, row_from, row_to_record, row_to_shared
+from valaskjalf_memory.search import (
+    DEFAULT_LIMIT,
+    Filters,
+    Page,
+    Source,
+    find_query,
+    grep_query,
+)
 
 #: The map's reserved title. A map is not a note, so every note read excludes it.
 MAP_TITLE = "orientation-map"
@@ -174,6 +191,55 @@ class PostgresProjectView:
                 "tell which one was meant"
             )
         return found[0] if found else None
+
+    # --- search ---
+
+    def find(
+        self,
+        text: str,
+        *,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[SearchHit]:
+        """Live notes matching some of the words, best match first, with the memory view's
+        ranking. See ``_sources`` for which notes are read."""
+        query = find_query(text, filters=filters, limit=limit)
+        with self._conn() as conn:
+            return search.find(conn, self._corpus(), self._sources(query.filters), query)
+
+    def grep(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool = False,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[GrepHit]:
+        """Live notes matching a regular expression, newest change first, with the matching
+        line. See ``search.grep`` for its limits and errors."""
+        query = grep_query(pattern, case_sensitive=case_sensitive, filters=filters, limit=limit)
+        with self._conn() as conn:
+            return search.grep(conn, self._sources(query.filters), query)
+
+    def _sources(self, filters: Filters) -> list[Source]:
+        """The notes a search may show: this account's live notes, maps left out, as in the
+        listings. Shared notes always; one agent's own notes only when that agent is named,
+        so no search reaches another agent's notes. The project is the caller's filter, so
+        it may be left out. Archived notes stay out whatever the filter says."""
+        where = (
+            f"user_id = %s AND record_type = %s AND project IS NOT NULL AND {_LIVE} "
+            "AND title <> %s"
+        )
+        params = (self._user_id, RecordType.knowledge.value, MAP_TITLE)
+        tables = [SHARED_TABLE] if filters.agent_id is None else [SHARED_TABLE, AGENT_TABLE]
+        return [Source(table, where, params) for table in tables]
+
+    def _corpus(self) -> list[Source]:
+        """What word search counts idf over: every project note of this account that is not
+        deleted, in both layers. Filters and the agent named do not change it."""
+        where = "user_id = %s AND record_type = %s AND project IS NOT NULL AND deleted_date IS NULL"
+        params = (self._user_id, RecordType.knowledge.value)
+        return [Source(table, where, params) for table in (AGENT_TABLE, SHARED_TABLE)]
 
     # --- the map ---
 

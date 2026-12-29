@@ -15,6 +15,7 @@ from pathlib import Path
 from valaskjalf_memory.entities import (
     Agent,
     EpisodeMetadata,
+    GrepHit,
     MemoryRecord,
     RecordType,
     SearchHit,
@@ -22,7 +23,7 @@ from valaskjalf_memory.entities import (
     validate_domain,
 )
 from valaskjalf_memory.episode_entry import prepend_entry
-from valaskjalf_memory.errors import MissingAgent, RecordIdUnavailable
+from valaskjalf_memory.errors import MissingAgent, NeedsPostgres, RecordIdUnavailable
 from valaskjalf_memory.references import (
     RecordCandidate,
     normalize_prefix,
@@ -48,6 +49,7 @@ from valaskjalf_memory.rows import (
     row_to_record,
     row_to_shared,
 )
+from valaskjalf_memory.search import DEFAULT_LIMIT, Filters, Page, find_query
 
 # Insert set = every column except the autoincrement id.
 _INSERT_COLUMNS = ", ".join(COL[1:])
@@ -608,55 +610,44 @@ class SqliteMemoryView:
             rows = conn.execute(sql, params).fetchall()
         return [row_to_shared(r) for r in rows]
 
-    def search(self, text: str, *, include_archived: bool = True) -> Sequence[MemoryRecord]:
-        """Full-text search (FTS5) over agent memory's content + title + tags. Safe
-        plain-text (see ``_to_fts_query``); ``user_id``-stamped; soft-deleted excluded;
-        archived included by default (still searchable). Ranked most-relevant-first (bm25).
+    def find(
+        self,
+        text: str,
+        *,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[SearchHit]:
+        """Today's FTS5 search, with the limit and the total: every word must match, agent
+        records come first and shared records after them, each group ranked by bm25 (FTS5
+        binds one index to one table, so the two ranks cannot be merged). The excerpt comes
+        from the column that matched, so a title-only or tag-only hit stays useful.
 
-        Fleet memory is **not** included — it has its own index and its own method.
-        FTS5 external-content binds one index to one content table, so the split is the
-        schema's, not a choice made here; the caller merges the two groups."""
-        rows = self._search_rows(
-            "memory_record", "memory_fts", "m", _M_COLUMNS, text,
-            include_archived=include_archived,
-        )
-        return [row_to_record(r) for r in rows]
+        Archived records are included unless ``include_archived`` is false, as before. The
+        other filters are PostgreSQL's, and refused here rather than answered differently.
+        """
+        query = find_query(text, filters=filters, limit=limit)
+        given = query.filters
+        if (given.agent_id, given.record_type, given.project, given.tag) != (None,) * 4:
+            raise NeedsPostgres("filtering a word search by agent, type, project or tag")
+        rows = [
+            *self._search_rows("memory_record", "memory_fts", "m", _M_COLUMNS, query.text,
+                               include_archived=given.include_archived, snippet=True),
+            *self._search_rows("shared_record", "shared_fts", "s", _S_COLUMNS, query.text,
+                               include_archived=given.include_archived, snippet=True),
+        ]
+        return Page(total=len(rows), hits=[row_to_hit(r) for r in rows[: query.limit]])
 
-    def search_shared(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SharedRecord]:
-        """Full-text search over fleet-shared memory. Same contract as ``search`` against
-        the other corpus. Note that bm25 ranks **per corpus**, so a score from here is not
-        strictly comparable with one from ``search`` — accepted, because nothing reads the
-        scores and the two groups are merged by the caller, not interleaved by rank."""
-        rows = self._search_rows(
-            "shared_record", "shared_fts", "s", _S_COLUMNS, text,
-            include_archived=include_archived,
-        )
-        return [row_to_shared(r) for r in rows]
-
-    def search_with_snippet(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SearchHit]:
-        """Agent memory's matches as metadata + an FTS5 ``snippet()`` excerpt.
-
-        ``snippet(..., -1, ...)`` lets the engine choose the best-matching column, which is
-        what keeps a title-only or tag-only hit useful: the excerpt comes from the column
-        that actually matched instead of from a body that did not."""
-        rows = self._search_rows(
-            "memory_record", "memory_fts", "m", _M_COLUMNS, text,
-            include_archived=include_archived, snippet=True,
-        )
-        return [row_to_hit(r) for r in rows]
-
-    def search_shared_with_snippet(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SearchHit]:
-        rows = self._search_rows(
-            "shared_record", "shared_fts", "s", _S_COLUMNS, text,
-            include_archived=include_archived, snippet=True,
-        )
-        return [row_to_hit(r) for r in rows]
+    def grep(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool = False,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[GrepHit]:
+        """Regex search is PostgreSQL's: SQLite has no regular expressions of its own, and
+        an answer that differs silently is worse than this refusal."""
+        raise NeedsPostgres("regex search")
 
     def _search_rows(
         self,

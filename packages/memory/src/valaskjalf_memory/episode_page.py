@@ -178,6 +178,50 @@ def _cursor_key(cursor: str) -> tuple[int, int, int, int, int]:
     return key
 
 
+def _boundaries(lines: list[str]) -> list[tuple[int, _Key, str, str]]:
+    """(line index, key, verbatim stamp, heading text) for every boundary outside a fence."""
+    boundaries: list[tuple[int, _Key, str, str]] = []
+    fence: str | None = None
+    for index, line in enumerate(lines):
+        bare = line.rstrip("\r\n")
+        marker = _FENCE.match(bare)
+        if fence is None:
+            if marker is not None:
+                fence = marker["fence"]
+                continue
+            heading = _H3.match(bare)
+            if heading is None:
+                continue
+            text = heading["text"].strip()
+            found = _heading_stamp(text)
+            if found is not None:
+                key, stamp = found
+                boundaries.append((index, key, stamp, text))
+        elif marker is not None:
+            # Only a fence of the same character, at least as long, closes it.
+            run = marker["fence"]
+            if run[0] == fence[0] and len(run) >= len(fence):
+                fence = None
+    return boundaries
+
+
+def entry_at(content: str, offset: int) -> tuple[str, str] | None:
+    """The dated heading above character ``offset`` of an episode body, or ``None``.
+
+    Returns the heading text as written and its timestamp, which ``page_body`` accepts as a
+    cursor. The rule is the one that splits pages, so a match is always reported under the
+    entry a page read would show it in. Text before the first dated heading is the preamble
+    and has no entry. Only the text up to ``offset``'s line is read.
+    """
+    end = content.find("\n", max(offset, 0))
+    head = content if end < 0 else content[:end]
+    found = _boundaries(head.splitlines(keepends=True))
+    if not found:
+        return None
+    _, _, stamp, text = found[-1]
+    return text, stamp
+
+
 def _groups(content: str, *, splittable: bool) -> list[_Group]:
     """Split one body into timestamp groups, in first-occurrence order.
 
@@ -194,28 +238,7 @@ def _groups(content: str, *, splittable: bool) -> list[_Group]:
     offsets = [0]
     for line in lines:
         offsets.append(offsets[-1] + len(line))
-    # (line index, key, verbatim stamp) for every boundary outside a fence.
-    boundaries: list[tuple[int, _Key, str]] = []
-    fence: str | None = None
-    for index, line in enumerate(lines):
-        bare = line.rstrip("\r\n")
-        marker = _FENCE.match(bare)
-        if fence is None:
-            if marker is not None:
-                fence = marker["fence"]
-                continue
-            heading = _H3.match(bare)
-            if heading is None:
-                continue
-            found = _heading_stamp(heading["text"].strip())
-            if found is not None:
-                key, stamp = found
-                boundaries.append((index, key, stamp))
-        elif marker is not None:
-            # Only a fence of the same character, at least as long, closes it.
-            run = marker["fence"]
-            if run[0] == fence[0] and len(run) >= len(fence):
-                fence = None
+    boundaries = [(index, key, stamp) for index, key, stamp, _ in _boundaries(lines)]
 
     if not boundaries:
         return [_Group(cursor=None, key=None, text=content,

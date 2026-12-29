@@ -17,9 +17,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 from valaskjalf_memory import postgres_records as records
+from valaskjalf_memory import search
 from valaskjalf_memory.entities import (
     Agent,
     EpisodeMetadata,
+    GrepHit,
     MemoryRecord,
     RecordType,
     SearchHit,
@@ -27,6 +29,7 @@ from valaskjalf_memory.entities import (
     validate_domain,
 )
 from valaskjalf_memory.episode_entry import prepend_entry
+from valaskjalf_memory.postgres_records import AGENT_TABLE, SHARED_TABLE
 from valaskjalf_memory.revisions import check_revision
 from valaskjalf_memory.rows import (
     AGENT_COLUMNS,
@@ -36,9 +39,16 @@ from valaskjalf_memory.rows import (
     now,
     row_from,
     row_to_agent,
-    row_to_hit,
     row_to_record,
     row_to_shared,
+)
+from valaskjalf_memory.search import (
+    DEFAULT_LIMIT,
+    Filters,
+    Page,
+    Source,
+    find_query,
+    grep_query,
 )
 
 
@@ -197,8 +207,8 @@ class PostgresMemoryView:
         Raises ``LookupError`` if the record is missing/deleted, ``ValueError`` from
         ``metadata_assignment`` when the request would change nothing or names something
         it may not. The full-text index needs no extra work: ``search_tsv`` is a STORED
-        generated column over ``full_content``, ``title`` and ``tags``, so a metadata
-        write recomputes it."""
+        generated column over ``full_content``, ``title``, ``tags`` and ``content_summary``,
+        so a metadata write recomputes it."""
         assignments, params = metadata_assignment(
             title=title,
             tags=tags,
@@ -400,86 +410,43 @@ class PostgresMemoryView:
             rows = cur.fetchall()
         return [row_to_shared(r) for r in rows]
 
-    def search(self, text: str, *, include_archived: bool = True) -> Sequence[MemoryRecord]:
-        rows = self._search_rows("memory_record", text, include_archived=include_archived)
-        return [row_to_record(r) for r in rows]
+    def find(
+        self,
+        text: str,
+        *,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[SearchHit]:
+        """Agent and shared records matching some of the words, best match first, each with
+        a plain-text excerpt. See ``search.find`` for the ranking."""
+        query = find_query(text, filters=filters, limit=limit)
+        with self._conn() as conn:
+            return search.find(conn, self._sources(Filters()), self._sources(query.filters), query)
 
-    def search_shared(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SharedRecord]:
-        rows = self._search_rows("shared_record", text, include_archived=include_archived)
-        return [row_to_shared(r) for r in rows]
+    def grep(
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool = False,
+        filters: Filters | None = None,
+        limit: int = DEFAULT_LIMIT,
+    ) -> Page[GrepHit]:
+        """Records whose title, summary, tags or text match a regular expression, newest
+        change first, with the matching line. See ``search.grep`` for the limits it runs
+        under and the errors it raises."""
+        query = grep_query(pattern, case_sensitive=case_sensitive, filters=filters, limit=limit)
+        with self._conn() as conn:
+            return search.grep(conn, self._sources(query.filters), query)
 
-    def search_with_snippet(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SearchHit]:
-        """Agent memory's matches as metadata + a ``ts_headline`` excerpt.
-
-        The headline runs over the **original** ``full_content`` rather than the normalized
-        ``search_tsv``, so the caller reads real text; matching still uses the indexed,
-        punctuation-normalized expression, which is what the engine parity coverage pins."""
-        rows = self._search_rows(
-            "memory_record", text, include_archived=include_archived, snippet=True
-        )
-        return [row_to_hit(r) for r in rows]
-
-    def search_shared_with_snippet(
-        self, text: str, *, include_archived: bool = True
-    ) -> Sequence[SearchHit]:
-        rows = self._search_rows(
-            "shared_record", text, include_archived=include_archived, snippet=True
-        )
-        return [row_to_hit(r) for r in rows]
-
-    def _search_rows(
-        self, table: str, text: str, *, include_archived: bool, snippet: bool = False
-    ) -> list[dict]:
-        """One full-text search over a memory table's generated ``tsvector``.
-
-        ``plainto_tsquery`` ANDs the whitespace terms and neutralises operator syntax, the
-        closest match to the SQLite ``_to_fts_query`` literal behaviour. ``ts_rank`` ranks;
-        there is no ``bm25`` here, so ordering differs by design.
-
-        ``snippet=True`` adds a ``ts_headline`` window with **empty** markers: the excerpt is
-        plain text, because a highlight is a rendering decision the server does not get to
-        make for a client's prompt. ``MaxFragments=0`` asks for one contiguous window, and a
-        title- or tag-only match still returns a useful leading excerpt rather than nothing.
-        """
-        if not text.strip():
-            return []
-        where = [
-            "search_tsv @@ plainto_tsquery('simple', %s)",
-            "user_id = %s",
-            "deleted_date IS NULL",
-            # The corpus boundary, same predicate as `_filtered_sql`: a project-keyed
-            # `knowledge` row is Hermod's, so it must not surface through search either.
-            "(record_type <> %s OR project IS NULL)",
-        ]
-        where_params: list[object] = [text, self._user_id, RecordType.knowledge.value]
-        if not include_archived:
-            where.append("archived_date IS NULL")
-        selected = TABLES[table]
-        params: list[object] = []
-        if snippet:
-            selected += (
-                ", ts_headline('simple', coalesce(full_content, ''), "
-                "plainto_tsquery('simple', %s), "
-                "'StartSel=\"\", StopSel=\"\", MaxWords=40, MinWords=10, MaxFragments=0') "
-                "AS snippet"
-            )
-            # The SELECT list is bound before the WHERE clause, and the rank's query comes
-            # after it — one placeholder per position, in the order the server reads them.
-            params.append(text)
-        params.extend(where_params)
-        params.append(text)  # for ts_rank
-        query = (
-            f"SELECT {selected} FROM {table} "
-            f"WHERE {' AND '.join(where)} "
-            "ORDER BY ts_rank(search_tsv, plainto_tsquery('simple', %s)) DESC"
-        )
-        with self._conn() as conn, conn.cursor() as cur:
-            cur.execute(query, params)
-            return cur.fetchall()
+    def _sources(self, filters: Filters) -> list[Source]:
+        """What any search of this view may read: this account's live rows, without the
+        project notes, which are the project view's. Naming an agent reads that agent's
+        records only, so shared memory drops out, as it does in ``query``. With no filters
+        this is the whole boundary, which word search counts idf over."""
+        where = "user_id = %s AND deleted_date IS NULL AND (record_type <> %s OR project IS NULL)"
+        params = (self._user_id, RecordType.knowledge.value)
+        tables = [AGENT_TABLE] if filters.agent_id is not None else [AGENT_TABLE, SHARED_TABLE]
+        return [Source(table, where, params) for table in tables]
 
     # --- the agent entity ---
 

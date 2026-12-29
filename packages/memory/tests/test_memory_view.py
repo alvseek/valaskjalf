@@ -42,6 +42,10 @@ def _shared(rtype: RecordType, content: str, **kw: Any) -> SharedRecord:
     )
 
 
+def _found(view: Any, text: str) -> list[str]:
+    return [hit.uuid for hit in view.find(text).hits]
+
+
 def test_agent_is_listed(memory_repo: Any) -> None:
     assert [a.agent_id for a in memory_repo.list_agents()] == ["meta", "other"]
 
@@ -126,11 +130,11 @@ def test_search_finds_agent_and_shared(memory_repo: Any) -> None:
     miss = _mem(title="other", content="nothing relevant here")
     memory_repo.insert(hit)
     memory_repo.insert(miss)
-    assert [r.uuid for r in memory_repo.search("postgres")] == [hit.uuid]
-    assert memory_repo.search("   ") == []
+    assert _found(memory_repo, "postgres") == [hit.uuid]
+    assert _found(memory_repo, "   ") == []
     shared = _shared(RecordType.reasoning, "reasoning about velocity")
     memory_repo.insert_shared(shared)
-    assert [r.uuid for r in memory_repo.search_shared("velocity")] == [shared.uuid]
+    assert _found(memory_repo, "velocity") == [shared.uuid]
 
 
 def test_shared_record_types_are_enforced(memory_repo: Any) -> None:
@@ -165,7 +169,7 @@ def test_a_project_keyed_episode_is_still_readable(memory_repo: Any) -> None:
     assert [
         r.uuid for r in memory_repo.query(agent_id="meta", record_type=RecordType.episode)
     ] == [ep.uuid]
-    assert [r.uuid for r in memory_repo.search("hello")] == [ep.uuid]
+    assert _found(memory_repo, "hello") == [ep.uuid]
 
 
 def test_a_project_keyed_knowledge_row_is_not_munnin_memory(memory_repo: Any) -> None:
@@ -188,9 +192,8 @@ def test_a_project_keyed_knowledge_row_is_not_munnin_memory(memory_repo: Any) ->
     ] == [ours.uuid]
     assert [r.uuid for r in memory_repo.query(record_type=RecordType.knowledge)] == [ours.uuid]
     assert memory_repo.query(project="hermod-server") == []
-    assert [r.uuid for r in memory_repo.search_shared("shipping")] == [ours.uuid]
-    assert memory_repo.search_shared("hermod") == []
-    assert memory_repo.search("hermod") == []
+    assert _found(memory_repo, "shipping") == [ours.uuid]
+    assert _found(memory_repo, "hermod") == []
 
 
 # --- the metadata write: a field changes without the body being read or rewritten ---
@@ -243,9 +246,9 @@ def test_set_fields_reindexes_a_changed_title(memory_repo: Any) -> None:
     step. A trigger narrowed to `full_content` would fail here and nowhere else."""
     rec = _mem(title="unremarkable", content="body text")
     memory_repo.insert(rec)
-    assert memory_repo.search("needle") == []
+    assert _found(memory_repo, "needle") == []
     memory_repo.set_fields(rec.uuid, title="needle")
-    assert [r.uuid for r in memory_repo.search("needle")] == [rec.uuid]
+    assert _found(memory_repo, "needle") == [rec.uuid]
 
 def test_episode_metadata_projection_carries_no_body(memory_repo: Any) -> None:
     """The archive scan decides on tags and dates, so the projection must not ship the

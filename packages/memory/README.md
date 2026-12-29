@@ -6,6 +6,7 @@ Hermod both use it, so one implementation decides what each of them sees.
 | Module | What it offers |
 |---|---|
 | `postgres_memory`, `sqlite_memory` | The **memory view**: writes, lists, search and agents. Knowledge that carries a project is left out of lists and search. A read by ID still reaches it. |
+| `search` | Both searches, `find` (words, best match first) and `grep` (regular expression, newest change first), with their filters, limit and page. The memory view and the project view pass in which records they may show. PostgreSQL only; on SQLite, `find` keeps the older FTS5 matching without filters, and `grep` is refused. |
 | `postgres_project` | The **project view**: a project's notes and map, and the episodes and coding rules a coding awakening reads. |
 | `opening` | `Storage`, which hands out a view for a signed-in caller's active workspace, or for a workspace you already know. |
 | `episode_page` | Pages of an episode's body. It needs no database. |

@@ -22,7 +22,7 @@ def test_an_account_sees_only_its_own_records(store, shared):
     insert(alvi, record(shared, full_content="zebra"))
     assert bob.get(ID) is None
     assert bob.query() == [] and bob.query_shared() == []
-    assert bob.search("zebra") == [] and bob.search_shared("zebra") == []
+    assert bob.find("zebra").total == 0
     with pytest.raises(LookupError):
         bob.append(ID, "x")
 
